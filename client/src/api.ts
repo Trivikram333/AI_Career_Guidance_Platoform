@@ -2,9 +2,12 @@ import type {
   ChatMessage,
   InterviewAttempt,
   LearningPath,
+  ProjectStep,
   Question,
   RoleCatalogItem,
+  ScheduleAnalysis,
   TestSubmissionResult,
+  TrackedProject,
   UserAccount,
   UserProfile,
 } from './types';
@@ -40,6 +43,7 @@ export interface AuthResponse {
   messages: ChatMessage[];
   personalNotes: Record<string, string>;
   interviewHistory: InterviewAttempt[];
+  projects: TrackedProject[];
 }
 
 export const api = {
@@ -75,6 +79,52 @@ export const api = {
       { method: 'PUT', body: JSON.stringify(profile) },
       token
     );
+  },
+
+  analyzeSchedule(
+    payload: { scheduleNotes: string; imageDataUrl?: string; hoursPerWeek?: number },
+    geminiKey?: string
+  ) {
+    return request<ScheduleAnalysis>(
+      '/schedule/analyze',
+      { method: 'POST', body: JSON.stringify(payload) },
+      null,
+      geminiKey
+    );
+  },
+
+  startOrCreateProject(
+    payload: {
+      title: string;
+      description?: string;
+      sourceRole?: string;
+      level?: string;
+      skills?: string[];
+      steps?: (string | ProjectStep)[];
+    },
+    token: string | null
+  ) {
+    return request<{ saved: boolean; alreadyExists?: boolean; project: TrackedProject }>(
+      '/projects',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  updateProject(
+    projectId: string,
+    payload: { steps?: ProjectStep[]; title?: string; description?: string },
+    token: string | null
+  ) {
+    return request<{ saved: boolean; project?: TrackedProject }>(
+      `/projects/${projectId}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  deleteProject(projectId: string, token: string | null) {
+    return request<{ saved: boolean; ok: boolean }>(`/projects/${projectId}`, { method: 'DELETE' }, token);
   },
 
   getWelcomeMessage(profile: UserProfile) {

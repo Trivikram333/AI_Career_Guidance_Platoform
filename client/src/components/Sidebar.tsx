@@ -13,6 +13,8 @@ import {
   KeyRound,
   Sun,
   Moon,
+  FolderKanban,
+  CalendarClock,
 } from 'lucide-react';
 import type { TabId, UserAccount, UserProfile } from '../types';
 
@@ -20,11 +22,13 @@ interface SidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   pathsCount: number;
+  projectsCount: number;
   user: UserAccount | null;
   profile: UserProfile;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenProfile: () => void;
+  onOpenSchedule: () => void;
   onOpenApiKey: () => void;
   hasGeminiKey: boolean;
   onLogoutOrLogin: () => void;
@@ -34,11 +38,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
   pathsCount,
+  projectsCount,
   user,
   profile,
   theme,
   onToggleTheme,
   onOpenProfile,
+  onOpenSchedule,
   onOpenApiKey,
   hasGeminiKey,
   onLogoutOrLogin,
@@ -62,6 +68,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       subtitle: 'Tests & resources',
       icon: Route,
       badge: pathsCount,
+    },
+    {
+      id: 'projects',
+      label: 'Current Projects',
+      subtitle: 'Milestone checklist',
+      icon: FolderKanban,
+      badge: projectsCount,
     },
     {
       id: 'notes',
@@ -186,13 +199,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               )}
             </div>
+            <div className="flex gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenSchedule}
+                title="My Schedule & Weekly Hours"
+                className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-indigo-600 dark:text-indigo-300 transition cursor-pointer"
+              >
+                <CalendarClock className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                title="Edit Profile & Skills"
+                className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition cursor-pointer"
+              >
+                <UserCog className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+            <span>Schedule pace: <strong className="text-slate-700 dark:text-slate-200">{profile.hoursPerWeek || 10} hrs/wk</strong></span>
             <button
               type="button"
-              onClick={onOpenProfile}
-              title="Edit Profile & Skills"
-              className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition cursor-pointer shrink-0"
+              onClick={onOpenSchedule}
+              className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium cursor-pointer"
             >
-              <UserCog className="w-3.5 h-3.5" />
+              Upload/Edit
             </button>
           </div>
           {profile.skills.length > 0 && (

@@ -29,6 +29,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     setSaving(true);
     try {
       await onSave({
+        ...profile,
         name: name.trim(),
         currentStatus: currentStatus.trim(),
         targetRole: targetRole.trim(),

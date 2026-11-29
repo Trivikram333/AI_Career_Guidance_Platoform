@@ -20,17 +20,32 @@ import {
   Crown,
   Layers,
   Star,
+  CalendarClock,
+  PlusCircle,
 } from 'lucide-react';
 import { api } from '../api';
-import type { LearningPath, ResourceTier, RoadmapModule, TestSubmissionResult } from '../types';
+import type {
+  LearningPath,
+  RecommendedProject,
+  ResourceTier,
+  RoadmapModule,
+  TestSubmissionResult,
+  TrackedProject,
+  UserProfile,
+} from '../types';
 
 interface LearningPathsProps {
   paths: LearningPath[];
+  profile: UserProfile;
+  trackedProjects: TrackedProject[];
   selectedPathId: string | null;
   onSelectPathId: (id: string) => void;
   token: string | null;
   onUpdatePath: (updated: LearningPath) => void;
   onDeletePath: (pathId: string) => Promise<void>;
+  onOpenSchedule: () => void;
+  onStartRecommendedProject: (proj: RecommendedProject, roleTitle: string) => Promise<void>;
+  onGoToProjects: () => void;
   onGoToChat: () => void;
   onGoToInterview: (pathId: string) => void;
 }
@@ -39,11 +54,16 @@ type ResourceFilter = 'all' | ResourceTier;
 
 export const LearningPaths: React.FC<LearningPathsProps> = ({
   paths,
+  profile,
+  trackedProjects,
   selectedPathId,
   onSelectPathId,
   token,
   onUpdatePath,
   onDeletePath,
+  onOpenSchedule,
+  onStartRecommendedProject,
+  onGoToProjects,
   onGoToChat,
   onGoToInterview,
 }) => {
@@ -230,7 +250,15 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenSchedule}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <CalendarClock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              Schedule ({profile.hoursPerWeek || 10} hrs/wk)
+            </button>
             <button
               type="button"
               onClick={() => onGoToInterview(activePath.id)}
@@ -568,37 +596,75 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
         </div>
       </section>
 
-      {/* Recommended Practical Projects */}
+      {/* Projects Possible to Do */}
       <section className="space-y-3">
-        <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <FolderGit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-          Recommended Portfolio Projects
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <FolderGit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            Projects Possible to Do
+          </h3>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Start any project to check off completed parts inside Current Projects
+          </span>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {activePath.projects.map((proj) => (
-            <div
-              key={proj.title}
-              className="rounded-2xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between space-y-3 shadow-sm"
-            >
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
-                  {proj.level}
-                </span>
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white mt-2">{proj.title}</h4>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">{proj.description}</p>
+          {activePath.projects.map((proj) => {
+            const isTracked = trackedProjects.some(
+              (tp) =>
+                tp.title.toLowerCase() === proj.title.toLowerCase() &&
+                tp.sourceRole.toLowerCase() === activePath.roleTitle.toLowerCase()
+            );
+            return (
+              <div
+                key={proj.title}
+                className="rounded-2xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between space-y-3 shadow-sm"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                      {proj.level}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                      {proj.milestones?.length || 4} milestone parts
+                    </span>
+                  </div>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white mt-2">{proj.title}</h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">{proj.description}</p>
+                </div>
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {proj.skills.map((s) => (
+                      <span
+                        key={s}
+                        className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-medium"
+                      >
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                  {isTracked ? (
+                    <button
+                      type="button"
+                      onClick={onGoToProjects}
+                      className="w-full py-2 px-3 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Tracking in Current Projects →
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onStartRecommendedProject(proj, activePath.roleTitle)}
+                      className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      Start Project
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {proj.skills.map((s) => (
-                  <span
-                    key={s}
-                    className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-medium"
-                  >
-                    {s}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

@@ -51,6 +51,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [currentStatus, setCurrentStatus] = useState('');
   const [targetRole, setTargetRole] = useState('');
   const [skillsInput, setSkillsInput] = useState('');
+  const [hoursPerWeek, setHoursPerWeek] = useState<number>(10);
+  const [scheduleNotes, setScheduleNotes] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -63,6 +65,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
+    hoursPerWeek,
+    scheduleNotes: scheduleNotes.trim(),
   });
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -438,15 +442,43 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   </div>
                 </div>
 
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Skills Already Learned (comma-separated, optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={skillsInput}
+                      onChange={(e) => setSkillsInput(e.target.value)}
+                      placeholder="e.g., Python, HTML, CSS, JavaScript, SQL"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Study Hrs / Week
+                    </label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={40}
+                      value={hoursPerWeek}
+                      onChange={(e) => setHoursPerWeek(Number(e.target.value) || 10)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+
                 <div className="mt-3">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Skills Already Learned (comma-separated, optional)
+                    Weekly Schedule / Availability (Optional — you can also upload a schedule image inside)
                   </label>
                   <input
                     type="text"
-                    value={skillsInput}
-                    onChange={(e) => setSkillsInput(e.target.value)}
-                    placeholder="e.g., Python, HTML, CSS, JavaScript, SQL"
+                    value={scheduleNotes}
+                    onChange={(e) => setScheduleNotes(e.target.value)}
+                    placeholder="e.g., Classes Mon–Fri 9am–4pm, free evenings & weekends"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>

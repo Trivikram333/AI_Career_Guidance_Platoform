@@ -4,16 +4,20 @@ import { api, type AuthResponse } from './api';
 import { AuthGate } from './components/AuthGate';
 import { Sidebar } from './components/Sidebar';
 import { ProfileModal } from './components/ProfileModal';
+import { ScheduleModal } from './components/ScheduleModal';
 import { CareerChat } from './components/CareerChat';
 import { LearningPaths } from './components/LearningPaths';
+import { CurrentProjects } from './components/CurrentProjects';
 import { SummariesNotes } from './components/SummariesNotes';
 import { InterviewPrep } from './components/InterviewPrep';
 import type {
   ChatMessage,
   InterviewAttempt,
   LearningPath,
+  RecommendedProject,
   RoleCatalogItem,
   TabId,
+  TrackedProject,
   UserAccount,
   UserProfile,
 } from './types';
@@ -48,8 +52,13 @@ export function App() {
     currentStatus: '',
     targetRole: '',
     skills: [],
+    hoursPerWeek: 10,
+    scheduleNotes: '',
+    scheduleImageName: '',
+    scheduleSummary: '',
   });
   const [paths, setPaths] = useState<LearningPath[]>([]);
+  const [projects, setProjects] = useState<TrackedProject[]>([]);
   const [selectedPathId, setSelectedPathId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [personalNotes, setPersonalNotes] = useState<Record<string, string>>({});
@@ -58,6 +67,7 @@ export function App() {
   const [chatSending, setChatSending] = useState(false);
   const [rolesCatalog, setRolesCatalog] = useState<RoleCatalogItem[]>([]);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [geminiKey, setGeminiKey] = useState('');
   const [tempKeyInput, setTempKeyInput] = useState('');
@@ -84,6 +94,7 @@ export function App() {
         setUser(ws.user);
         setProfile(ws.profile);
         setPaths(ws.paths);
+        setProjects(ws.projects || []);
         setSelectedPathId(ws.paths[0]?.id || null);
         setMessages(ws.messages);
         setPersonalNotes(ws.personalNotes);
@@ -105,6 +116,7 @@ export function App() {
     setUser(auth.user);
     setProfile(auth.profile);
     setPaths(auth.paths);
+    setProjects(auth.projects || []);
     setSelectedPathId(auth.paths[0]?.id || null);
     setMessages(auth.messages);
     setPersonalNotes(auth.personalNotes);
@@ -119,6 +131,7 @@ export function App() {
     setUser(null);
     setProfile(guestProfile);
     setPaths([]);
+    setProjects([]);
     setSelectedPathId(null);
     setPersonalNotes({});
     setInterviewHistory([]);
@@ -157,6 +170,7 @@ export function App() {
     setUser(null);
     setEnteredWorkspace(false);
     setPaths([]);
+    setProjects([]);
     setMessages([]);
     setPersonalNotes({});
     setInterviewHistory([]);
@@ -167,6 +181,26 @@ export function App() {
     setProfile(res.profile);
     if (res.paths) {
       setPaths(res.paths);
+    } else if (paths.length > 0 && nextProfile.hoursPerWeek) {
+      const safeHours = Math.max(2, Math.min(45, nextProfile.hoursPerWeek));
+      setPaths((prev) =>
+        prev.map((p) => {
+          const base = 12;
+          const total = Math.max(4, Math.round((base * 10) / safeHours));
+          let cursor = 1;
+          const count = p.modules.length || 4;
+          const modules = p.modules.map((m, idx) => {
+            const rem = count - idx;
+            const left = Math.max(rem, total - cursor + 1);
+            const span = idx === count - 1 ? left : Math.max(1, Math.round(left / rem));
+            const end = Math.min(total, cursor + span - 1);
+            const weeks = cursor === end ? `Week ${cursor}` : `Weeks ${cursor}–${end}`;
+            cursor = end + 1;
+            return { ...m, weeks };
+          });
+          return { ...p, timelineWeeks: total, modules };
+        })
+      );
     }
   };
 
@@ -234,6 +268,65 @@ export function App() {
     setInterviewHistory((prev) => [attempt, ...prev]);
   };
 
+  const handleCreateOrStartProject = async (payload: {
+    title: string;
+    description: string;
+    sourceRole: string;
+    level: string;
+    skills: string[];
+    steps: string[];
+  }) => {
+    const res = await api.startOrCreateProject(payload, token);
+    setProjects((prev) => {
+      const exists = prev.some(
+        (p) =>
+          p.title.toLowerCase() === res.project.title.toLowerCase() &&
+          p.sourceRole.toLowerCase() === res.project.sourceRole.toLowerCase()
+      );
+      if (exists) return prev;
+      return [res.project, ...prev];
+    });
+  };
+
+  const handleStartRecommendedProject = async (proj: RecommendedProject, roleTitle: string) => {
+    await handleCreateOrStartProject({
+      title: proj.title,
+      description: proj.description,
+      sourceRole: roleTitle,
+      level: proj.level,
+      skills: proj.skills,
+      steps: proj.milestones || [],
+    });
+  };
+
+  const handleToggleProjectStep = async (projectId: string, stepId: string) => {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const nextSteps = target.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s));
+    setProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, steps: nextSteps } : p))
+    );
+    await api.updateProject(projectId, { steps: nextSteps }, token).catch(() => {});
+  };
+
+  const handleAddProjectStep = async (projectId: string, stepTitle: string) => {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const nextSteps = [
+      ...target.steps,
+      { id: `step-${Date.now()}`, title: stepTitle, done: false },
+    ];
+    setProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, steps: nextSteps } : p))
+    );
+    await api.updateProject(projectId, { steps: nextSteps }, token).catch(() => {});
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    await api.deleteProject(projectId, token);
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+  };
+
   if (initializing) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 flex items-center justify-center text-sm">
@@ -261,11 +354,13 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         pathsCount={paths.length}
+        projectsCount={projects.length}
         user={user}
         profile={profile}
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenProfile={() => setShowProfileModal(true)}
+        onOpenSchedule={() => setShowScheduleModal(true)}
         onOpenApiKey={() => {
           setTempKeyInput(geminiKey);
           setShowApiKeyModal(true);
@@ -293,16 +388,32 @@ export function App() {
         {activeTab === 'paths' && (
           <LearningPaths
             paths={paths}
+            profile={profile}
+            trackedProjects={projects}
             selectedPathId={selectedPathId}
             onSelectPathId={setSelectedPathId}
             token={token}
             onUpdatePath={handleUpdatePath}
             onDeletePath={handleDeletePath}
+            onOpenSchedule={() => setShowScheduleModal(true)}
+            onStartRecommendedProject={handleStartRecommendedProject}
+            onGoToProjects={() => setActiveTab('projects')}
             onGoToChat={() => setActiveTab('chat')}
             onGoToInterview={(pathId) => {
               setSelectedPathId(pathId);
               setActiveTab('interview');
             }}
+          />
+        )}
+
+        {activeTab === 'projects' && (
+          <CurrentProjects
+            projects={projects}
+            onCreateProject={handleCreateOrStartProject}
+            onToggleStep={handleToggleProjectStep}
+            onAddStep={handleAddProjectStep}
+            onDeleteProject={handleDeleteProject}
+            onGoToPaths={() => setActiveTab('paths')}
           />
         )}
 
@@ -339,6 +450,16 @@ export function App() {
           isLoggedIn={Boolean(user)}
           onClose={() => setShowProfileModal(false)}
           onSave={handleSaveProfile}
+        />
+      )}
+
+      {/* Schedule & Timeline Modal */}
+      {showScheduleModal && (
+        <ScheduleModal
+          profile={profile}
+          geminiKey={geminiKey}
+          onClose={() => setShowScheduleModal(false)}
+          onSaveProfile={handleSaveProfile}
         />
       )}
 

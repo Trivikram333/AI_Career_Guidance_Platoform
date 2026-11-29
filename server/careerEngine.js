@@ -1410,6 +1410,132 @@ export function analyzeSkillGaps(userSkills = [], requiredSkills = []) {
   return { matchedSkills, skillGaps };
 }
 
+export function buildProjectMilestones(project) {
+  if (Array.isArray(project?.milestones) && project.milestones.length > 0) {
+    return project.milestones;
+  }
+  const skills = Array.isArray(project?.skills) ? project.skills : [];
+  const s1 = skills[0] || 'Core Setup';
+  const s2 = skills[1] || 'Integration';
+  const s3 = skills[2] || 'Verification';
+  return [
+    `Scope requirements, initialize repository & environment (${s1})`,
+    `Build core ${s1} architecture and happy-path workflow`,
+    `Integrate ${s2}, validation, and error/edge-case handling`,
+    `Add ${s3}, tests, README documentation, and demo walkthrough`,
+  ];
+}
+
+export function scaleTimelineModules(modules, baseWeeks, hoursPerWeek = 10) {
+  const safeHours = Math.max(2, Math.min(45, Number(hoursPerWeek) || 10));
+  const scaledTotal = Math.max(4, Math.round(((baseWeeks || 12) * 10) / safeHours));
+  const count = modules.length || 4;
+  let cursor = 1;
+  const scaledModules = modules.map((m, idx) => {
+    const remaining = count - idx;
+    const weeksLeft = Math.max(remaining, scaledTotal - cursor + 1);
+    const span = idx === count - 1 ? weeksLeft : Math.max(1, Math.round(weeksLeft / remaining));
+    const end = Math.min(scaledTotal, cursor + span - 1);
+    const label = cursor === end ? `Week ${cursor}` : `Weeks ${cursor}–${end}`;
+    cursor = end + 1;
+    return { ...m, weeks: label };
+  });
+  return { timelineWeeks: scaledTotal, modules: scaledModules };
+}
+
+export async function analyzeUserSchedule({
+  scheduleNotes = '',
+  imageDataUrl = '',
+  hoursPerWeek = 10,
+  apiKey = '',
+}) {
+  const effectiveKey = apiKey || process.env.GEMINI_API_KEY || '';
+  const notesText = String(scheduleNotes || '').trim();
+
+  if (effectiveKey && (imageDataUrl || notesText)) {
+    try {
+      const parts = [
+        {
+          text: `Analyze this student/professional schedule and availability. Return STRICT JSON ONLY (no markdown fences) with keys:
+{
+  "estimatedHoursPerWeek": number (integer 2..40),
+  "recommendedSlots": string[] (2-4 concise study windows like "Mon/Wed/Fri 7:00 PM - 8:30 PM"),
+  "summary": string (2 concise sentences summarizing busy blocks and realistic weekly study plan)
+}
+User notes: ${notesText || 'None provided'}
+Current estimate: ${hoursPerWeek} hrs/week`,
+        },
+      ];
+      if (imageDataUrl && imageDataUrl.startsWith('data:image/')) {
+        const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+        if (match) {
+          parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+        }
+      }
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(effectiveKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ role: 'user', parts }] }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const cleaned = raw.replace(/```json|```/g, '').trim();
+        const parsed = JSON.parse(cleaned);
+        if (parsed && typeof parsed.estimatedHoursPerWeek === 'number') {
+          return {
+            usedGemini: true,
+            estimatedHoursPerWeek: Math.max(2, Math.min(40, Math.round(parsed.estimatedHoursPerWeek))),
+            recommendedSlots: Array.isArray(parsed.recommendedSlots) ? parsed.recommendedSlots : [],
+            summary: String(parsed.summary || ''),
+          };
+        }
+      }
+    } catch {
+      // Fall back cleanly to deterministic parser
+    }
+  }
+
+  // Deterministic heuristic schedule analyzer
+  let detectedHours = Number(hoursPerWeek) || 10;
+  const hrsMatch = notesText.match(/(\d+(?:\.\d+)?)\s*(?:hrs?|hours?)\s*(?:\/|\s*per\s*)?\s*(?:wk|week)/i);
+  const dailyMatch = notesText.match(/(\d+(?:\.\d+)?)\s*(?:hrs?|hours?)\s*(?:\/|\s*per\s*)?\s*(?:day|daily|weekday)/i);
+  if (hrsMatch) {
+    detectedHours = Math.max(2, Math.min(40, Math.round(Number(hrsMatch[1]))));
+  } else if (dailyMatch) {
+    detectedHours = Math.max(2, Math.min(40, Math.round(Number(dailyMatch[1]) * 6)));
+  } else if (/full[- ]?time|free all|vacation/i.test(notesText)) {
+    detectedHours = 25;
+  } else if (/busy|9[- ]?5|9[- ]?6|full[- ]?day|classes/i.test(notesText)) {
+    detectedHours = 8;
+  }
+
+  const slots = [];
+  if (/morning|6\s*am|7\s*am|8\s*am/i.test(notesText)) {
+    slots.push('Weekday Mornings · 7:00 AM – 8:15 AM');
+  } else {
+    slots.push('Weekday Evenings (Mon/Wed/Fri) · 7:00 PM – 8:30 PM');
+  }
+  if (/weekend|sat|sun/i.test(notesText) || !/no weekend/i.test(notesText)) {
+    slots.push('Weekend Deep-Work (Sat & Sun) · 10:00 AM – 12:30 PM');
+  }
+
+  const imageNote = imageDataUrl
+    ? 'Schedule image attached' + (effectiveKey ? '' : ' (add an optional Gemini AI Key for automatic visual OCR parsing)')
+    : 'Availability parsed';
+
+  return {
+    usedGemini: false,
+    estimatedHoursPerWeek: detectedHours,
+    recommendedSlots: slots,
+    summary: `${imageNote}: Pacing roadmaps for ~${detectedHours} hrs/week across ${slots.join(' and ')}.`,
+  };
+}
+
 export function generateRoadmapForRole(roleInput, profile = {}) {
   const tpl = findTemplateForRole(roleInput) || buildDynamicRoleTemplate(roleInput);
   const { matchedSkills, skillGaps } = analyzeSkillGaps(profile.skills || [], tpl.requiredSkills);
@@ -1417,31 +1543,40 @@ export function generateRoadmapForRole(roleInput, profile = {}) {
   const recommendedOption =
     stackAdvisory?.options?.find((o) => o.recommended) || stackAdvisory?.options?.[0] || null;
 
+  const hoursPerWeek = Math.max(2, Math.min(45, Number(profile.hoursPerWeek) || 10));
+  const rawModules = tpl.modules.map((m) => ({
+    ...m,
+    resources: getResourcesForModule(tpl.roleTitle, m),
+    passed: false,
+    bestScore: null,
+  }));
+  const { timelineWeeks, modules } = scaleTimelineModules(rawModules, tpl.timelineWeeks, hoursPerWeek);
+
   return {
     id: `path-${crypto.randomUUID().slice(0, 8)}`,
     roleTitle: tpl.roleTitle,
     category: tpl.category || 'Technology',
     overview: tpl.overview,
-    timelineWeeks: tpl.timelineWeeks,
+    baseTimelineWeeks: tpl.timelineWeeks,
+    timelineWeeks,
+    hoursPerWeek,
     matchedSkills,
     skillGaps,
     stackAdvisory,
     selectedStack: recommendedOption ? recommendedOption.name : null,
-    projects: tpl.projects,
-    modules: tpl.modules.map((m) => ({
-      ...m,
-      resources: getResourcesForModule(tpl.roleTitle, m),
-      passed: false,
-      bestScore: null,
+    projects: tpl.projects.map((p) => ({
+      ...p,
+      milestones: buildProjectMilestones(p),
     })),
+    modules,
     unlockedModuleIndex: 0,
     personalizedNote: profile.name
-      ? `Tailored for ${profile.name}${profile.currentStatus ? ` (${profile.currentStatus})` : ''}: ${
+      ? `Tailored for ${profile.name}${profile.currentStatus ? ` (${profile.currentStatus})` : ''} at ${hoursPerWeek} hrs/week (~${timelineWeeks} weeks): ${
           matchedSkills.length > 0
             ? `You already bring ${matchedSkills.slice(0, 3).join(', ')}, so focus intensely on closing gaps in ${skillGaps.slice(0, 3).join(', ') || 'advanced production projects'}.`
             : `Start from Module 1 foundations and pass each module's checkpoint test (70–75%) to unlock the next stage.`
         }`
-      : `Pass each module's assessment (min 70–75%) to unlock the next stage. Practice questions remain accessible anytime.`,
+      : `Paced for ${hoursPerWeek} hrs/week (~${timelineWeeks} weeks). Pass each module's assessment (70–75%) to unlock the next stage.`,
   };
 }
 

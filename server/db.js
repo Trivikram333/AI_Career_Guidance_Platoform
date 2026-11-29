@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { enrichPathResources } from './resourcesCatalog.js';
-import { getStackAdvisoryForRole } from './careerEngine.js';
+import { buildProjectMilestones, getStackAdvisoryForRole } from './careerEngine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, '..', 'data');
@@ -38,6 +38,10 @@ db.exec(`
     current_status TEXT NOT NULL DEFAULT '',
     target_role TEXT NOT NULL DEFAULT '',
     skills_json TEXT NOT NULL DEFAULT '[]',
+    hours_per_week INTEGER NOT NULL DEFAULT 10,
+    schedule_notes TEXT NOT NULL DEFAULT '',
+    schedule_image_name TEXT NOT NULL DEFAULT '',
+    schedule_summary TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -93,17 +97,43 @@ db.exec(`
     created_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS user_projects (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    source_role TEXT NOT NULL DEFAULT 'Personal Project',
+    level TEXT NOT NULL DEFAULT 'Personal',
+    skills_json TEXT NOT NULL DEFAULT '[]',
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
-try {
-  db.exec('ALTER TABLE learning_paths ADD COLUMN selected_stack TEXT');
-} catch {
-  // Column already exists
+for (const ddl of [
+  'ALTER TABLE learning_paths ADD COLUMN selected_stack TEXT',
+  'ALTER TABLE profiles ADD COLUMN hours_per_week INTEGER NOT NULL DEFAULT 10',
+  "ALTER TABLE profiles ADD COLUMN schedule_notes TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE profiles ADD COLUMN schedule_image_name TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE profiles ADD COLUMN schedule_summary TEXT NOT NULL DEFAULT ''",
+]) {
+  try {
+    db.exec(ddl);
+  } catch {
+    // Column already exists
+  }
 }
 
 export function getUserWorkspace(userId) {
   const profileRow = db
-    .prepare('SELECT name, current_status, target_role, skills_json, updated_at FROM profiles WHERE user_id = ?')
+    .prepare(
+      `SELECT name, current_status, target_role, skills_json,
+              hours_per_week, schedule_notes, schedule_image_name, schedule_summary, updated_at
+       FROM profiles WHERE user_id = ?`
+    )
     .get(userId);
 
   const profile = profileRow
@@ -112,8 +142,21 @@ export function getUserWorkspace(userId) {
         currentStatus: profileRow.current_status,
         targetRole: profileRow.target_role,
         skills: JSON.parse(profileRow.skills_json || '[]'),
+        hoursPerWeek: Number(profileRow.hours_per_week) || 10,
+        scheduleNotes: profileRow.schedule_notes || '',
+        scheduleImageName: profileRow.schedule_image_name || '',
+        scheduleSummary: profileRow.schedule_summary || '',
       }
-    : { name: '', currentStatus: '', targetRole: '', skills: [] };
+    : {
+        name: '',
+        currentStatus: '',
+        targetRole: '',
+        skills: [],
+        hoursPerWeek: 10,
+        scheduleNotes: '',
+        scheduleImageName: '',
+        scheduleSummary: '',
+      };
 
   const pathRows = db
     .prepare('SELECT * FROM learning_paths WHERE user_id = ? ORDER BY created_at DESC')
@@ -133,7 +176,10 @@ export function getUserWorkspace(userId) {
       matchedSkills: JSON.parse(r.matched_skills_json || '[]'),
       skillGaps: JSON.parse(r.skill_gaps_json || '[]'),
       modules: JSON.parse(r.modules_json || '[]'),
-      projects: JSON.parse(r.projects_json || '[]'),
+      projects: JSON.parse(r.projects_json || '[]').map((p) => ({
+        ...p,
+        milestones: buildProjectMilestones(p),
+      })),
       stackAdvisory,
       selectedStack: r.selected_stack || defaultStack,
       unlockedModuleIndex: r.unlocked_module_index,
@@ -179,5 +225,21 @@ export function getUserWorkspace(userId) {
     createdAt: a.created_at,
   }));
 
-  return { profile, paths, messages, personalNotes, interviewHistory };
+  const projectRows = db
+    .prepare('SELECT * FROM user_projects WHERE user_id = ? ORDER BY created_at DESC')
+    .all(userId);
+
+  const projects = projectRows.map((p) => ({
+    id: p.id,
+    title: p.title,
+    description: p.description,
+    sourceRole: p.source_role,
+    level: p.level,
+    skills: JSON.parse(p.skills_json || '[]'),
+    steps: JSON.parse(p.steps_json || '[]'),
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+  }));
+
+  return { profile, paths, messages, personalNotes, interviewHistory, projects };
 }

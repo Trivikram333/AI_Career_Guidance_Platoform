@@ -7,12 +7,15 @@ import { db, getUserWorkspace } from './db.js';
 import { createSession, deleteSession, getUserFromRequest, hashPassword, verifyPassword } from './auth.js';
 import {
   analyzeSkillGaps,
+  analyzeUserSchedule,
+  buildProjectMilestones,
   generateChatResponse,
   generateInterviewQuiz,
   generateRoadmapForRole,
   getAvailableRolesCatalog,
   getInitialWelcomeMessage,
   getStackAdvisoryForRole,
+  scaleTimelineModules,
 } from './careerEngine.js';
 import { enrichPathResources } from './resourcesCatalog.js';
 
@@ -20,7 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // CORS for Vite dev server
 app.use((req, res, next) => {
@@ -79,16 +82,27 @@ app.post('/api/auth/register', (req, res) => {
       skills: Array.isArray(profile?.skills)
         ? profile.skills.map((s) => String(s).trim()).filter(Boolean)
         : [],
+      hoursPerWeek: Math.max(2, Math.min(45, Number(profile?.hoursPerWeek) || 10)),
+      scheduleNotes: String(profile?.scheduleNotes || '').trim(),
+      scheduleImageName: String(profile?.scheduleImageName || '').trim(),
+      scheduleSummary: String(profile?.scheduleSummary || '').trim(),
     };
 
     db.prepare(
-      'INSERT INTO profiles (user_id, name, current_status, target_role, skills_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      `INSERT INTO profiles (
+        user_id, name, current_status, target_role, skills_json,
+        hours_per_week, schedule_notes, schedule_image_name, schedule_summary, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       userId,
       safeProfile.name,
       safeProfile.currentStatus,
       safeProfile.targetRole,
       JSON.stringify(safeProfile.skills),
+      safeProfile.hoursPerWeek,
+      safeProfile.scheduleNotes,
+      safeProfile.scheduleImageName,
+      safeProfile.scheduleSummary,
       now
     );
 
@@ -171,13 +185,26 @@ app.get('/api/workspace', (req, res) => {
 // Update user profile (logged-in persists; guest gets recalculated gaps)
 app.put('/api/profile', (req, res) => {
   const user = getUserFromRequest(req);
-  const { name = '', currentStatus = '', targetRole = '', skills = [] } = req.body || {};
+  const {
+    name = '',
+    currentStatus = '',
+    targetRole = '',
+    skills = [],
+    hoursPerWeek = 10,
+    scheduleNotes = '',
+    scheduleImageName = '',
+    scheduleSummary = '',
+  } = req.body || {};
   const cleanSkills = Array.isArray(skills) ? skills.map((s) => String(s).trim()).filter(Boolean) : [];
   const updatedProfile = {
     name: String(name).trim(),
     currentStatus: String(currentStatus).trim(),
     targetRole: String(targetRole).trim(),
     skills: cleanSkills,
+    hoursPerWeek: Math.max(2, Math.min(45, Number(hoursPerWeek) || 10)),
+    scheduleNotes: String(scheduleNotes).trim(),
+    scheduleImageName: String(scheduleImageName).trim(),
+    scheduleSummary: String(scheduleSummary).trim(),
   };
 
   if (!user) {
@@ -186,13 +213,19 @@ app.put('/api/profile', (req, res) => {
 
   const now = new Date().toISOString();
   db.prepare(
-    `INSERT INTO profiles (user_id, name, current_status, target_role, skills_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO profiles (
+      user_id, name, current_status, target_role, skills_json,
+      hours_per_week, schedule_notes, schedule_image_name, schedule_summary, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
        name = excluded.name,
        current_status = excluded.current_status,
        target_role = excluded.target_role,
        skills_json = excluded.skills_json,
+       hours_per_week = excluded.hours_per_week,
+       schedule_notes = excluded.schedule_notes,
+       schedule_image_name = excluded.schedule_image_name,
+       schedule_summary = excluded.schedule_summary,
        updated_at = excluded.updated_at`
   ).run(
     user.id,
@@ -200,22 +233,56 @@ app.put('/api/profile', (req, res) => {
     updatedProfile.currentStatus,
     updatedProfile.targetRole,
     JSON.stringify(updatedProfile.skills),
+    updatedProfile.hoursPerWeek,
+    updatedProfile.scheduleNotes,
+    updatedProfile.scheduleImageName,
+    updatedProfile.scheduleSummary,
     now
   );
 
-  // Re-evaluate skill gaps for existing paths
-  const pathRows = db.prepare('SELECT id, role_title, matched_skills_json, skill_gaps_json FROM learning_paths WHERE user_id = ?').all(user.id);
+  // Re-evaluate skill gaps & weekly timeline pacing for existing paths
+  const pathRows = db
+    .prepare('SELECT id, role_title, modules_json FROM learning_paths WHERE user_id = ?')
+    .all(user.id);
   for (const row of pathRows) {
     const fresh = generateRoadmapForRole(row.role_title, updatedProfile);
-    db.prepare('UPDATE learning_paths SET matched_skills_json = ?, skill_gaps_json = ? WHERE id = ?').run(
+    const existingModules = JSON.parse(row.modules_json || '[]');
+    const scaled = scaleTimelineModules(
+      existingModules,
+      fresh.baseTimelineWeeks || fresh.timelineWeeks,
+      updatedProfile.hoursPerWeek
+    );
+    db.prepare(
+      'UPDATE learning_paths SET matched_skills_json = ?, skill_gaps_json = ?, timeline_weeks = ?, modules_json = ? WHERE id = ?'
+    ).run(
       JSON.stringify(fresh.matchedSkills),
       JSON.stringify(fresh.skillGaps),
+      scaled.timelineWeeks,
+      JSON.stringify(scaled.modules),
       row.id
     );
   }
 
   const workspace = getUserWorkspace(user.id);
   res.json({ saved: true, profile: workspace.profile, paths: workspace.paths });
+});
+
+// Analyze schedule image and/or availability textbox
+app.post('/api/schedule/analyze', async (req, res) => {
+  try {
+    const { scheduleNotes = '', imageDataUrl = '', hoursPerWeek = 10 } = req.body || {};
+    const geminiKey = req.headers['x-gemini-api-key'] || '';
+    const analysis = await analyzeUserSchedule({
+      scheduleNotes,
+      imageDataUrl,
+      hoursPerWeek,
+      apiKey: typeof geminiKey === 'string' ? geminiKey : '',
+    });
+    res.json(analysis);
+  } catch (err) {
+    console.error('Schedule analyze error:', err);
+    res.status(500).json({ error: 'Failed to analyze schedule.' });
+  }
 });
 
 // Welcome message generator (useful for guest initialization)
@@ -334,6 +401,10 @@ app.post('/api/paths/start', (req, res) => {
     null;
   const pathObj = enrichPathResources({
     ...rawPathObj,
+    projects: (rawPathObj.projects || []).map((p) => ({
+      ...p,
+      milestones: buildProjectMilestones(p),
+    })),
     stackAdvisory,
     selectedStack: rawPathObj.selectedStack || defaultStack,
   });
@@ -589,6 +660,146 @@ app.post('/api/interview/submit', (req, res) => {
     attempt,
     results,
   });
+});
+
+// Create / Start a tracked project (from a Learning Path or user's own project)
+app.post('/api/projects', (req, res) => {
+  const user = getUserFromRequest(req);
+  const {
+    title,
+    description = '',
+    sourceRole = 'Personal Project',
+    level = 'Personal',
+    skills = [],
+    steps = [],
+  } = req.body || {};
+
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) {
+    return res.status(400).json({ error: 'Project title is required.' });
+  }
+
+  const now = new Date().toISOString();
+  const normalizedSteps =
+    Array.isArray(steps) && steps.length > 0
+      ? steps.map((s, idx) =>
+          typeof s === 'string'
+            ? { id: `step-${idx + 1}-${crypto.randomUUID().slice(0, 4)}`, title: s.trim(), done: false }
+            : {
+                id: s.id || `step-${idx + 1}-${crypto.randomUUID().slice(0, 4)}`,
+                title: String(s.title || '').trim(),
+                done: Boolean(s.done),
+              }
+        ).filter((s) => s.title)
+      : buildProjectMilestones({ title: cleanTitle, skills }).map((m, idx) => ({
+          id: `step-${idx + 1}-${crypto.randomUUID().slice(0, 4)}`,
+          title: m,
+          done: false,
+        }));
+
+  const projectObj = {
+    id: `proj-${crypto.randomUUID().slice(0, 8)}`,
+    title: cleanTitle,
+    description: String(description || '').trim(),
+    sourceRole: String(sourceRole || 'Personal Project').trim(),
+    level: String(level || 'Personal').trim(),
+    skills: Array.isArray(skills) ? skills.map((s) => String(s).trim()).filter(Boolean) : [],
+    steps: normalizedSteps,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (!user) {
+    return res.json({ saved: false, project: projectObj });
+  }
+
+  // Avoid duplicate if starting the same path project twice
+  const existing = db
+    .prepare('SELECT * FROM user_projects WHERE user_id = ? AND LOWER(title) = LOWER(?) AND LOWER(source_role) = LOWER(?)')
+    .get(user.id, projectObj.title, projectObj.sourceRole);
+
+  if (existing) {
+    return res.json({
+      saved: true,
+      alreadyExists: true,
+      project: {
+        id: existing.id,
+        title: existing.title,
+        description: existing.description,
+        sourceRole: existing.source_role,
+        level: existing.level,
+        skills: JSON.parse(existing.skills_json || '[]'),
+        steps: JSON.parse(existing.steps_json || '[]'),
+        createdAt: existing.created_at,
+        updatedAt: existing.updated_at,
+      },
+    });
+  }
+
+  db.prepare(
+    `INSERT INTO user_projects (id, user_id, title, description, source_role, level, skills_json, steps_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    projectObj.id,
+    user.id,
+    projectObj.title,
+    projectObj.description,
+    projectObj.sourceRole,
+    projectObj.level,
+    JSON.stringify(projectObj.skills),
+    JSON.stringify(projectObj.steps),
+    now,
+    now
+  );
+
+  res.status(201).json({ saved: true, alreadyExists: false, project: projectObj });
+});
+
+// Update project steps / checkboxes
+app.put('/api/projects/:projectId', (req, res) => {
+  const user = getUserFromRequest(req);
+  const { steps = [], title, description } = req.body || {};
+  const now = new Date().toISOString();
+
+  if (!user) {
+    return res.json({ saved: false, ok: true });
+  }
+
+  const row = db
+    .prepare('SELECT * FROM user_projects WHERE id = ? AND user_id = ?')
+    .get(req.params.projectId, user.id);
+  if (!row) return res.status(404).json({ error: 'Project not found.' });
+
+  const updatedTitle = title !== undefined ? String(title).trim() || row.title : row.title;
+  const updatedDesc = description !== undefined ? String(description).trim() : row.description;
+  const updatedSteps = Array.isArray(steps) ? steps : JSON.parse(row.steps_json || '[]');
+
+  db.prepare(
+    'UPDATE user_projects SET title = ?, description = ?, steps_json = ?, updated_at = ? WHERE id = ? AND user_id = ?'
+  ).run(updatedTitle, updatedDesc, JSON.stringify(updatedSteps), now, row.id, user.id);
+
+  res.json({
+    saved: true,
+    project: {
+      id: row.id,
+      title: updatedTitle,
+      description: updatedDesc,
+      sourceRole: row.source_role,
+      level: row.level,
+      skills: JSON.parse(row.skills_json || '[]'),
+      steps: updatedSteps,
+      createdAt: row.created_at,
+      updatedAt: now,
+    },
+  });
+});
+
+// Delete a tracked project
+app.delete('/api/projects/:projectId', (req, res) => {
+  const user = getUserFromRequest(req);
+  if (!user) return res.json({ saved: false, ok: true });
+  db.prepare('DELETE FROM user_projects WHERE id = ? AND user_id = ?').run(req.params.projectId, user.id);
+  res.json({ saved: true, ok: true });
 });
 
 // Serve built client in production

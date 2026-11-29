@@ -1,4 +1,4 @@
-export type TabId = 'chat' | 'paths' | 'notes' | 'interview';
+export type TabId = 'chat' | 'paths' | 'projects' | 'notes' | 'interview';
 
 export interface UserAccount {
   id: string;
@@ -11,6 +11,35 @@ export interface UserProfile {
   currentStatus: string;
   targetRole: string;
   skills: string[];
+  hoursPerWeek?: number;
+  scheduleNotes?: string;
+  scheduleImageName?: string;
+  scheduleSummary?: string;
+}
+
+export interface ScheduleAnalysis {
+  usedGemini: boolean;
+  estimatedHoursPerWeek: number;
+  recommendedSlots: string[];
+  summary: string;
+}
+
+export interface ProjectStep {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface TrackedProject {
+  id: string;
+  title: string;
+  description: string;
+  sourceRole: string;
+  level: string;
+  skills: string[];
+  steps: ProjectStep[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Question {
@@ -60,6 +89,7 @@ export interface RecommendedProject {
   level: string;
   skills: string[];
   description: string;
+  milestones?: string[];
 }
 
 export interface StackOption {
