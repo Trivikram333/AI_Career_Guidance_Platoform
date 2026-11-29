@@ -12,6 +12,7 @@ import {
   generateChatResponse,
   generateInterviewQuiz,
   generateRoadmapForRole,
+  generateSmartRoadmapForRole,
   getAvailableRolesCatalog,
   getInitialWelcomeMessage,
   getStackAdvisoryForRole,
@@ -19,6 +20,7 @@ import {
 } from './careerEngine.js';
 import { enrichPathResources } from './resourcesCatalog.js';
 import { adaptPathToSelectedStack } from './stackAdapter.js';
+import { evaluateOpenEndedAnswer, getOpenEndedQuestions } from './openInterviewEngine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envPath = path.join(__dirname, '..', '.env');
@@ -376,12 +378,17 @@ app.post('/api/chat', async (req, res) => {
 });
 
 // Generate a roadmap directly for a role
-app.post('/api/roadmap', (req, res) => {
+app.post('/api/roadmap', async (req, res) => {
   const { roleTitle, profile = {} } = req.body || {};
   if (!roleTitle || !String(roleTitle).trim()) {
     return res.status(400).json({ error: 'Role title is required.' });
   }
-  const roadmap = generateRoadmapForRole(String(roleTitle).trim(), profile);
+  const geminiKey = req.headers['x-gemini-api-key'] || '';
+  const roadmap = await generateSmartRoadmapForRole(
+    String(roleTitle).trim(),
+    profile,
+    typeof geminiKey === 'string' ? geminiKey : ''
+  );
   res.json({ roadmap });
 });
 
@@ -672,6 +679,41 @@ app.post('/api/interview/generate', (req, res) => {
   }
   const quiz = generateInterviewQuiz(String(roleTitle), String(focus), Number(count) || 6);
   res.json(quiz);
+});
+
+// Get open-ended mock interview questions for a role
+app.post('/api/interview/open-questions', (req, res) => {
+  const { roleTitle = 'Software Engineer' } = req.body || {};
+  res.json({ questions: getOpenEndedQuestions(roleTitle) });
+});
+
+// Evaluate short-answer mock interview response (Gemini + rubric fallback)
+app.post('/api/interview/evaluate-open', async (req, res) => {
+  try {
+    const {
+      roleTitle = 'Software Engineer',
+      question = '',
+      answer = '',
+      expectedConcepts = [],
+      sampleStrongAnswer = '',
+    } = req.body || {};
+    if (!String(answer).trim()) {
+      return res.status(400).json({ error: 'Answer cannot be empty.' });
+    }
+    const geminiKey = req.headers['x-gemini-api-key'] || '';
+    const evaluation = await evaluateOpenEndedAnswer({
+      roleTitle,
+      question,
+      answer,
+      expectedConcepts,
+      sampleStrongAnswer,
+      apiKey: typeof geminiKey === 'string' ? geminiKey : '',
+    });
+    res.json(evaluation);
+  } catch (err) {
+    console.error('Open interview eval error:', err);
+    res.status(500).json({ error: 'Failed to evaluate answer.' });
+  }
 });
 
 // Submit interview prep quiz

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getResourcesForModule } from './resourcesCatalog.js';
 import { EXTRA_ROLE_TEMPLATES, STACK_ADVISORY_BY_ROLE } from './extraRoles.js';
+import { generateGeminiCustomRoadmap } from './openInterviewEngine.js';
 
 const SKILL_ALIASES = {
   js: 'javascript',
@@ -1580,6 +1581,50 @@ export function generateRoadmapForRole(roleInput, profile = {}) {
   };
 }
 
+export async function generateSmartRoadmapForRole(roleInput, profile = {}, apiKey = '') {
+  const curated = findTemplateForRole(roleInput);
+  if (curated) {
+    return generateRoadmapForRole(roleInput, profile);
+  }
+  const base = generateRoadmapForRole(roleInput, profile);
+  const aiCustom = await generateGeminiCustomRoadmap(roleInput, apiKey);
+  if (!aiCustom) return base;
+
+  const { matchedSkills, skillGaps } = analyzeSkillGaps(
+    profile.skills || [],
+    aiCustom.requiredSkills || []
+  );
+  const mergedModules = base.modules.map((m, idx) => {
+    const aiMod = aiCustom.modules[idx];
+    if (!aiMod) return m;
+    return {
+      ...m,
+      title: aiMod.title || m.title,
+      description: aiMod.description || m.description,
+      topics: Array.isArray(aiMod.topics) && aiMod.topics.length ? aiMod.topics : m.topics,
+      summaryNotes: {
+        keyTakeaways: aiMod.keyTakeaways || m.summaryNotes.keyTakeaways,
+        cheatSheet: aiMod.cheatSheet || m.summaryNotes.cheatSheet,
+        commonPitfalls: aiMod.commonPitfalls || m.summaryNotes.commonPitfalls,
+      },
+      resources: getResourcesForModule(base.roleTitle, { ...m, topics: aiMod.topics || m.topics }),
+    };
+  });
+  const mergedProjects =
+    Array.isArray(aiCustom.projects) && aiCustom.projects.length > 0
+      ? aiCustom.projects.map((p) => ({ ...p, milestones: buildProjectMilestones(p) }))
+      : base.projects;
+
+  return {
+    ...base,
+    overview: aiCustom.overview || base.overview,
+    matchedSkills,
+    skillGaps: skillGaps.length > 0 ? skillGaps : aiCustom.requiredSkills || base.skillGaps,
+    modules: mergedModules,
+    projects: mergedProjects,
+  };
+}
+
 export function generateInterviewQuiz(roleTitle, focus = 'mixed', count = 6) {
   const tpl = findTemplateForRole(roleTitle) || buildDynamicRoleTemplate(roleTitle);
   const pool = tpl.modules.flatMap((m) =>
@@ -1821,7 +1866,7 @@ export async function generateChatResponse({ message, profile = {}, history = []
 
   // Case 3: User mentioned a role or wants a roadmap
   const targetRole = detectedRole || profile.targetRole || 'Full Stack Developer';
-  const roadmap = generateRoadmapForRole(targetRole, profile);
+  const roadmap = await generateSmartRoadmapForRole(targetRole, profile, apiKey);
 
   const gapSummary =
     roadmap.matchedSkills.length > 0

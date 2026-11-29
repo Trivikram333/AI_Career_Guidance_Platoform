@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "AI-Powered Career Development Platform (UnsaidTalks Hackathon)",
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev:server": "node --watch server/index.js",
     "dev:client": "npm --prefix client run dev",

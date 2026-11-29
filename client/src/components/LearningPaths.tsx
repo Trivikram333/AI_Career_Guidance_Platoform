@@ -22,9 +22,14 @@ import {
   Star,
   CalendarClock,
   PlusCircle,
+  FileText,
+  Copy,
+  Check,
+  Zap,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
+  InterviewAttempt,
   LearningPath,
   RecommendedProject,
   ResourceTier,
@@ -38,6 +43,7 @@ interface LearningPathsProps {
   paths: LearningPath[];
   profile: UserProfile;
   trackedProjects: TrackedProject[];
+  interviewHistory: InterviewAttempt[];
   selectedPathId: string | null;
   onSelectPathId: (id: string) => void;
   token: string | null;
@@ -56,6 +62,7 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
   paths,
   profile,
   trackedProjects,
+  interviewHistory,
   selectedPathId,
   onSelectPathId,
   token,
@@ -71,6 +78,8 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
 
   // Resource tier preference filter: All / Free / Budget-Friendly / Best Paid
   const [resourceFilter, setResourceFilter] = useState<ResourceFilter>('all');
+  const [showResumeModal, setShowResumeModal] = useState(false);
+  const [copiedResume, setCopiedResume] = useState(false);
 
   // Modal state for module graded test OR anytime practice questions
   const [quizModal, setQuizModal] = useState<{
@@ -164,6 +173,59 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
 
   const passedCount = activePath.modules.filter((m) => m.passed).length;
   const progressPct = Math.round((passedCount / activePath.modules.length) * 100);
+
+  // Career / Job-Readiness Score calculation
+  const totalSkillsCount = activePath.matchedSkills.length + activePath.skillGaps.length;
+  const skillMatchRatio = totalSkillsCount > 0 ? activePath.matchedSkills.length / totalSkillsCount : 0;
+  const moduleRatio = passedCount / Math.max(1, activePath.modules.length);
+  const roleProjects = trackedProjects.filter(
+    (tp) => tp.sourceRole.toLowerCase() === activePath.roleTitle.toLowerCase()
+  );
+  const projectStepsTotal = roleProjects.reduce((acc, p) => acc + p.steps.length, 0);
+  const projectStepsDone = roleProjects.reduce(
+    (acc, p) => acc + p.steps.filter((s) => s.done).length,
+    0
+  );
+  const projectRatio = projectStepsTotal > 0 ? projectStepsDone / projectStepsTotal : 0;
+  const roleAttempts = interviewHistory.filter(
+    (a) => a.roleTitle.toLowerCase() === activePath.roleTitle.toLowerCase()
+  );
+  const bestInterviewRatio =
+    roleAttempts.length > 0
+      ? Math.max(...roleAttempts.map((a) => a.score / Math.max(1, a.total)))
+      : 0;
+  const readinessScore = Math.round(
+    skillMatchRatio * 20 + moduleRatio * 40 + projectRatio * 25 + bestInterviewRatio * 15
+  );
+
+  const buildResumeBullets = () => {
+    const stackLabel = activePath.selectedStack || activePath.roleTitle;
+    const passedMods = activePath.modules.filter((m) => m.passed);
+    const bullets: string[] = [
+      `• Target Role Readiness (${activePath.roleTitle} — ${stackLabel}): Completed ${passedMods.length}/${activePath.modules.length} competency assessments covering ${
+        passedMods.flatMap((m) => m.topics).slice(0, 4).join(', ') ||
+        activePath.modules[0].topics.slice(0, 3).join(', ')
+      }.`,
+    ];
+    for (const proj of roleProjects) {
+      const doneSteps = proj.steps.filter((s) => s.done).length;
+      bullets.push(
+        `• Built "${proj.title}" (${proj.skills.join(', ')}) — ${proj.description} (${doneSteps}/${proj.steps.length} milestones verified).`
+      );
+    }
+    if (roleProjects.length === 0 && activePath.projects[0]) {
+      const sample = activePath.projects[0];
+      bullets.push(
+        `• Planned Portfolio Build: "${sample.title}" leveraging ${sample.skills.join(', ')} to demonstrate ${activePath.roleTitle} production skills.`
+      );
+    }
+    if (bestInterviewRatio > 0) {
+      bullets.push(
+        `• Achieved ${Math.round(bestInterviewRatio * 100)}% in timed ${activePath.roleTitle} technical & system-design mock interview evaluations.`
+      );
+    }
+    return bullets.join('\n');
+  };
 
   const tierStyle: Record<
     ResourceTier,
@@ -278,19 +340,43 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">
-              Path Progression ({passedCount} of {activePath.modules.length} module assessments passed)
-            </span>
-            <span className="font-bold text-slate-900 dark:text-white">{progressPct}%</span>
+        {/* Progress Bar & Job-Readiness Score */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+          <div className="md:col-span-8 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                Path Progression ({passedCount} of {activePath.modules.length} module assessments passed)
+              </span>
+              <span className="font-bold text-slate-900 dark:text-white">{progressPct}%</span>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-950 overflow-hidden border border-slate-200 dark:border-slate-800">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-950 overflow-hidden border border-slate-200 dark:border-slate-800">
-            <div
-              className="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
+
+          <div className="md:col-span-4 flex items-center justify-between gap-3 p-3 rounded-xl bg-gradient-to-r from-indigo-50 to-emerald-50 dark:from-indigo-500/10 dark:to-emerald-500/10 border border-indigo-200 dark:border-indigo-500/30">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                Job-Readiness Score
+              </div>
+              <div className="text-xl font-extrabold text-slate-900 dark:text-white">
+                {readinessScore}%
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCopiedResume(false);
+                setShowResumeModal(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Resume Bullets
+            </button>
           </div>
         </div>
 
@@ -484,6 +570,13 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
                           Best attempt: {mod.bestScore}% (Need {mod.passPercentage}%)
                         </span>
                       )}
+
+                      {idx === 0 && !mod.passed && activePath.matchedSkills.length > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                          <Zap className="w-3 h-3" />
+                          Fast-Track: Know {activePath.matchedSkills[0]}? Pass to skip ahead
+                        </span>
+                      )}
                     </div>
 
                     <h4 className="text-base font-bold text-slate-900 dark:text-white">{mod.title}</h4>
@@ -672,6 +765,59 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
           })}
         </div>
       </section>
+
+      {/* Resume Bullets Export Modal */}
+      {showResumeModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Resume Bullets &amp; Readiness Snapshot ({readinessScore}%)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Generated from your verified modules, chosen stack, projects, and interview scores.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowResumeModal(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
+                {buildResumeBullets()}
+              </pre>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(buildResumeBullets());
+                    setCopiedResume(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedResume ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Resume Bullets
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Module Assessment / Practice Questions Modal */}
       {quizModal && (

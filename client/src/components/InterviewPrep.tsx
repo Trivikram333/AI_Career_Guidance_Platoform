@@ -9,10 +9,20 @@ import {
   RotateCcw,
   Target,
   History,
+  Sparkles,
+  MessageSquareCode,
 } from 'lucide-react';
 import { api } from '../api';
 import { RoleSelector } from './RoleSelector';
-import type { InterviewAttempt, LearningPath, Question, RoleCatalogItem, UserProfile } from '../types';
+import type {
+  InterviewAttempt,
+  LearningPath,
+  OpenEndedEvaluation,
+  OpenEndedQuestion,
+  Question,
+  RoleCatalogItem,
+  UserProfile,
+} from '../types';
 
 interface InterviewPrepProps {
   paths: LearningPath[];
@@ -20,6 +30,7 @@ interface InterviewPrepProps {
   selectedPathId: string | null;
   profile: UserProfile;
   token: string | null;
+  geminiKey?: string;
   history: InterviewAttempt[];
   onRecordAttempt: (attempt: InterviewAttempt) => void;
   onGoToChat: () => void;
@@ -31,14 +42,23 @@ export const InterviewPrep: React.FC<InterviewPrepProps> = ({
   selectedPathId,
   profile,
   token,
+  geminiKey,
   history,
   onRecordAttempt,
   onGoToChat,
 }) => {
+  const [prepMode, setPrepMode] = useState<'mcq' | 'open'>('mcq');
   const [chosenPathId, setChosenPathId] = useState<string>(selectedPathId || paths[0]?.id || 'custom');
   const [customRole, setCustomRole] = useState<string>(profile.targetRole || 'Full Stack Developer');
   const [focus, setFocus] = useState<'mixed' | 'technical' | 'scenario'>('mixed');
   const [count, setCount] = useState<number>(6);
+
+  // Open-ended AI mock state
+  const [openQuestions, setOpenQuestions] = useState<OpenEndedQuestion[]>([]);
+  const [openAnswers, setOpenAnswers] = useState<Record<string, string>>({});
+  const [openEvals, setOpenEvals] = useState<Record<string, OpenEndedEvaluation>>({});
+  const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
+  const [loadingOpen, setLoadingOpen] = useState(false);
 
   const [questions, setQuestions] = useState<Question[]>([]);
   const [activeRoleTitle, setActiveRoleTitle] = useState<string>('');
@@ -118,6 +138,40 @@ export const InterviewPrep: React.FC<InterviewPrepProps> = ({
     }
   };
 
+  const startOpenMock = async () => {
+    if (!effectiveRole.trim()) return;
+    setLoadingOpen(true);
+    setOpenEvals({});
+    setOpenAnswers({});
+    try {
+      const res = await api.getOpenEndedQuestions(effectiveRole.trim());
+      setOpenQuestions(res.questions || []);
+    } finally {
+      setLoadingOpen(false);
+    }
+  };
+
+  const handleEvaluateOpen = async (q: OpenEndedQuestion) => {
+    const ans = (openAnswers[q.id] || '').trim();
+    if (!ans) return;
+    setEvaluatingId(q.id);
+    try {
+      const ev = await api.evaluateOpenEndedAnswer(
+        {
+          roleTitle: effectiveRole.trim(),
+          question: q.prompt,
+          answer: ans,
+          expectedConcepts: q.expectedConcepts,
+          sampleStrongAnswer: q.sampleStrongAnswer,
+        },
+        geminiKey
+      );
+      setOpenEvals((prev) => ({ ...prev, [q.id]: ev }));
+    } finally {
+      setEvaluatingId(null);
+    }
+  };
+
   const formatTime = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -139,16 +193,137 @@ export const InterviewPrep: React.FC<InterviewPrepProps> = ({
           </p>
         </div>
 
-        {running && !submission && (
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300 shadow-sm">
-            <Timer className="w-4 h-4" />
-            {formatTime(elapsedSec)}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {questions.length === 0 && openQuestions.length === 0 && (
+            <div className="inline-flex p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setPrepMode('mcq')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  prepMode === 'mcq'
+                    ? 'bg-violet-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                MCQ Quiz
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrepMode('open')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
+                  prepMode === 'open'
+                    ? 'bg-violet-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                Open-Ended AI Mock
+              </button>
+            </div>
+          )}
+
+          {running && !submission && (
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300 shadow-sm">
+              <Timer className="w-4 h-4" />
+              {formatTime(elapsedSec)}
+            </div>
+          )}
+        </div>
       </header>
 
+      {/* Open-Ended AI Mock Round */}
+      {prepMode === 'open' && openQuestions.length > 0 && (
+        <div className="max-w-3xl mx-auto space-y-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <MessageSquareCode className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                {effectiveRole} — Open-Ended AI Mock Evaluator
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Write 3–5 sentences explaining your approach and trade-offs, then evaluate your answer.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpenQuestions([])}
+              className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              Change Role
+            </button>
+          </div>
+
+          {openQuestions.map((q, idx) => {
+            const ev = openEvals[q.id];
+            return (
+              <div
+                key={q.id}
+                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 shadow-sm"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {idx + 1}. {q.prompt}
+                  </h4>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 shrink-0 font-medium">
+                    {q.topic}
+                  </span>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={openAnswers[q.id] || ''}
+                  onChange={(e) => setOpenAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                  placeholder="Explain your technical reasoning, edge cases, and trade-offs..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-violet-500"
+                />
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={evaluatingId === q.id || !(openAnswers[q.id] || '').trim()}
+                    onClick={() => handleEvaluateOpen(q)}
+                    className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {evaluatingId === q.id ? 'Evaluating...' : 'Evaluate My Answer'}
+                  </button>
+                </div>
+
+                {ev && (
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-violet-200 dark:border-violet-500/30 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        Rubric Score: {ev.scorePct}%
+                      </span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-300 font-semibold">
+                        {ev.usedGemini ? 'Gemini AI Graded' : 'Concept Rubric Graded'}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 dark:text-slate-300">{ev.feedback}</p>
+                    {ev.strengths.length > 0 && (
+                      <div className="text-emerald-700 dark:text-emerald-300">
+                        <strong>Strengths:</strong> {ev.strengths.join(' · ')}
+                      </div>
+                    )}
+                    {ev.missedConcepts.length > 0 && (
+                      <div className="text-amber-700 dark:text-amber-300">
+                        <strong>Concepts to weave in:</strong> {ev.missedConcepts.join(', ')}
+                      </div>
+                    )}
+                    <div className="pt-1 border-t border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+                      <strong className="text-indigo-700 dark:text-indigo-300">Model Strong Answer:</strong>{' '}
+                      {ev.improvedSample}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Quiz Configuration Panel */}
-      {questions.length === 0 && (
+      {questions.length === 0 && openQuestions.length === 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 p-6 space-y-5 shadow-sm">
             <div>
@@ -259,15 +434,27 @@ export const InterviewPrep: React.FC<InterviewPrepProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={loading || !effectiveRole.trim()}
-              onClick={startQuiz}
-              className="w-full py-3 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
-            >
-              <Play className="w-4 h-4" />
-              {loading ? 'Generating Interview Questions...' : `Start ${effectiveRole} Interview Quiz`}
-            </button>
+            {prepMode === 'mcq' ? (
+              <button
+                type="button"
+                disabled={loading || !effectiveRole.trim()}
+                onClick={startQuiz}
+                className="w-full py-3 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
+              >
+                <Play className="w-4 h-4" />
+                {loading ? 'Generating Interview Questions...' : `Start ${effectiveRole} Interview Quiz`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={loadingOpen || !effectiveRole.trim()}
+                onClick={startOpenMock}
+                className="w-full py-3 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                {loadingOpen ? 'Loading Mock Prompts...' : `Start ${effectiveRole} Open-Ended AI Mock`}
+              </button>
+            )}
           </div>
 
           {/* Recent Quiz History */}

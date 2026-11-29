@@ -2,6 +2,8 @@ import type {
   ChatMessage,
   InterviewAttempt,
   LearningPath,
+  OpenEndedEvaluation,
+  OpenEndedQuestion,
   ProjectStep,
   Question,
   RoleCatalogItem,
@@ -210,6 +212,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  getOpenEndedQuestions(roleTitle: string) {
+    return request<{ questions: OpenEndedQuestion[] }>('/interview/open-questions', {
+      method: 'POST',
+      body: JSON.stringify({ roleTitle }),
+    });
+  },
+
+  evaluateOpenEndedAnswer(
+    payload: {
+      roleTitle: string;
+      question: string;
+      answer: string;
+      expectedConcepts: string[];
+      sampleStrongAnswer: string;
+    },
+    geminiKey?: string
+  ) {
+    return request<OpenEndedEvaluation>(
+      '/interview/evaluate-open',
+      { method: 'POST', body: JSON.stringify(payload) },
+      null,
+      geminiKey
+    );
   },
 
   submitInterviewQuiz(

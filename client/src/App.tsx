@@ -390,6 +390,7 @@ export function App() {
             paths={paths}
             profile={profile}
             trackedProjects={projects}
+            interviewHistory={interviewHistory}
             selectedPathId={selectedPathId}
             onSelectPathId={setSelectedPathId}
             token={token}
@@ -435,6 +436,7 @@ export function App() {
             selectedPathId={selectedPathId}
             profile={profile}
             token={token}
+            geminiKey={geminiKey}
             history={interviewHistory}
             onRecordAttempt={handleRecordInterviewAttempt}
             onGoToChat={() => setActiveTab('chat')}

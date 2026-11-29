@@ -151,6 +151,23 @@ export interface InterviewAttempt {
   createdAt: string;
 }
 
+export interface OpenEndedQuestion {
+  id: string;
+  topic: string;
+  prompt: string;
+  expectedConcepts: string[];
+  sampleStrongAnswer: string;
+}
+
+export interface OpenEndedEvaluation {
+  usedGemini: boolean;
+  scorePct: number;
+  strengths: string[];
+  missedConcepts: string[];
+  feedback: string;
+  improvedSample: string;
+}
+
 export interface TestSubmissionResult {
   saved: boolean;
   mode: 'graded' | 'practice';
