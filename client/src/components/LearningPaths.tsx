@@ -356,7 +356,12 @@ export const LearningPaths: React.FC<LearningPathsProps> = ({
                     type="button"
                     onClick={async () => {
                       onUpdatePath({ ...activePath, selectedStack: opt.name });
-                      await api.updatePathStack(activePath.id, opt.name, token).catch(() => {});
+                      const res = await api
+                        .updatePathStack(activePath.id, opt.name, token, activePath, profile)
+                        .catch(() => null);
+                      if (res?.path) {
+                        onUpdatePath(res.path);
+                      }
                     }}
                     className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-2 cursor-pointer ${
                       isSelected

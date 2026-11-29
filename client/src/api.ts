@@ -166,10 +166,16 @@ export const api = {
     return request<{ saved: boolean; ok: boolean }>(`/paths/${pathId}`, { method: 'DELETE' }, token);
   },
 
-  updatePathStack(pathId: string, selectedStack: string, token: string | null) {
-    return request<{ saved: boolean; selectedStack: string }>(
+  updatePathStack(
+    pathId: string,
+    selectedStack: string,
+    token: string | null,
+    pathSnapshot?: LearningPath,
+    profile?: UserProfile
+  ) {
+    return request<{ saved: boolean; selectedStack: string; path: LearningPath | null }>(
       `/paths/${pathId}/stack`,
-      { method: 'PUT', body: JSON.stringify({ selectedStack }) },
+      { method: 'PUT', body: JSON.stringify({ selectedStack, pathSnapshot, profile }) },
       token
     );
   },

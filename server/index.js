@@ -18,6 +18,7 @@ import {
   scaleTimelineModules,
 } from './careerEngine.js';
 import { enrichPathResources } from './resourcesCatalog.js';
+import { adaptPathToSelectedStack } from './stackAdapter.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envPath = path.join(__dirname, '..', '.env');
@@ -246,10 +247,13 @@ app.put('/api/profile', (req, res) => {
 
   // Re-evaluate skill gaps & weekly timeline pacing for existing paths
   const pathRows = db
-    .prepare('SELECT id, role_title, modules_json FROM learning_paths WHERE user_id = ?')
+    .prepare('SELECT id, role_title, modules_json, selected_stack FROM learning_paths WHERE user_id = ?')
     .all(user.id);
   for (const row of pathRows) {
     const fresh = generateRoadmapForRole(row.role_title, updatedProfile);
+    const adaptedFresh = row.selected_stack
+      ? adaptPathToSelectedStack(fresh, row.selected_stack, updatedProfile.skills, analyzeSkillGaps)
+      : fresh;
     const existingModules = JSON.parse(row.modules_json || '[]');
     const scaled = scaleTimelineModules(
       existingModules,
@@ -259,8 +263,8 @@ app.put('/api/profile', (req, res) => {
     db.prepare(
       'UPDATE learning_paths SET matched_skills_json = ?, skill_gaps_json = ?, timeline_weeks = ?, modules_json = ? WHERE id = ?'
     ).run(
-      JSON.stringify(fresh.matchedSkills),
-      JSON.stringify(fresh.skillGaps),
+      JSON.stringify(adaptedFresh.matchedSkills),
+      JSON.stringify(adaptedFresh.skillGaps),
       scaled.timelineWeeks,
       JSON.stringify(scaled.modules),
       row.id
@@ -452,19 +456,80 @@ app.post('/api/paths/start', (req, res) => {
   res.status(201).json({ saved: true, alreadyExists: false, path: pathObj });
 });
 
-// Update selected implementation stack for a learning path
+// Update selected implementation stack and adapt modules, skill gaps, resources, and projects
 app.put('/api/paths/:pathId/stack', (req, res) => {
   const user = getUserFromRequest(req);
-  const { selectedStack } = req.body || {};
+  const { selectedStack, pathSnapshot = null, profile: guestProfile = {} } = req.body || {};
+
+  const mergeProgress = (base, prevModules = [], prevId, prevUnlocked = 0, prevCreatedAt) => ({
+    ...base,
+    id: prevId || base.id,
+    unlockedModuleIndex: prevUnlocked,
+    createdAt: prevCreatedAt || base.createdAt,
+    modules: base.modules.map((m, idx) => {
+      const prev = prevModules[idx];
+      return prev ? { ...m, passed: Boolean(prev.passed), bestScore: prev.bestScore ?? null } : m;
+    }),
+  });
+
   if (!user) {
-    return res.json({ saved: false, selectedStack });
+    if (!pathSnapshot?.roleTitle) {
+      return res.json({ saved: false, selectedStack, path: null });
+    }
+    const fresh = generateRoadmapForRole(pathSnapshot.roleTitle, guestProfile);
+    const withProgress = mergeProgress(
+      fresh,
+      pathSnapshot.modules || [],
+      pathSnapshot.id,
+      pathSnapshot.unlockedModuleIndex || 0,
+      pathSnapshot.createdAt
+    );
+    const adapted = adaptPathToSelectedStack(
+      withProgress,
+      selectedStack,
+      guestProfile.skills || [],
+      analyzeSkillGaps
+    );
+    return res.json({ saved: false, selectedStack, path: adapted });
   }
-  db.prepare('UPDATE learning_paths SET selected_stack = ? WHERE id = ? AND user_id = ?').run(
+
+  const row = db
+    .prepare('SELECT * FROM learning_paths WHERE id = ? AND user_id = ?')
+    .get(req.params.pathId, user.id);
+  if (!row) return res.status(404).json({ error: 'Learning path not found.' });
+
+  const ws = getUserWorkspace(user.id);
+  const prevModules = JSON.parse(row.modules_json || '[]');
+  const fresh = generateRoadmapForRole(row.role_title, ws.profile);
+  const withProgress = mergeProgress(
+    fresh,
+    prevModules,
+    row.id,
+    row.unlocked_module_index,
+    row.created_at
+  );
+  const adapted = adaptPathToSelectedStack(
+    withProgress,
+    selectedStack,
+    ws.profile.skills || [],
+    analyzeSkillGaps
+  );
+
+  db.prepare(
+    `UPDATE learning_paths
+     SET selected_stack = ?, matched_skills_json = ?, skill_gaps_json = ?, modules_json = ?, projects_json = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
     selectedStack || null,
-    req.params.pathId,
+    JSON.stringify(adapted.matchedSkills || []),
+    JSON.stringify(adapted.skillGaps || []),
+    JSON.stringify(adapted.modules || []),
+    JSON.stringify(adapted.projects || []),
+    row.id,
     user.id
   );
-  res.json({ saved: true, selectedStack });
+
+  res.json({ saved: true, selectedStack, path: adapted });
 });
 
 // Delete a learning path (logged-in users)
