@@ -20,6 +20,10 @@ import {
 import { enrichPathResources } from './resourcesCatalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const envPath = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(envPath);
+}
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
