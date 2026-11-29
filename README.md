@@ -95,7 +95,7 @@ Using the searchable **`RoleSelector`** dropdown (available in Onboarding, Profi
 
 ## AI Tools, APIs & Third-Party Services Used
 
-- **Google Gemini API (`gemini-2.5-flash` via REST):** Powers optional live conversational guidance in `CareerChat`, multimodal schedule timetable image + text analysis (`inlineData`) in `ScheduleModal`, custom niche-role roadmap synthesis, and open-ended mock interview rubric grading (configured via `GEMINI_API_KEY` in `.env` or the in-app **AI Key** modal).
+- **Google Gemini API (`gemini-3.5-flash` via REST, with model fallback):** Powers optional live conversational guidance in `CareerChat`, multimodal schedule timetable image + text analysis (`inlineData`) in `ScheduleModal`, custom niche-role roadmap synthesis, and open-ended mock interview rubric grading (configured via `GEMINI_API_KEY` in `.env` / Render environment variables, or the in-app **AI Key** modal).
 - **Built-in Career Intelligence Engine (`server/careerEngine.js`, `server/stackAdapter.js`, `server/openInterviewEngine.js`, `server/resourcesCatalog.js`):** Deterministic skill-gap analyzer, stack curriculum adapter, schedule heuristic parser, rubric evaluator, and curated knowledge base across 14 careers ensuring reliable operation even without an external API key.
 
 ---

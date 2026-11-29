@@ -1,3 +1,5 @@
+import { callGeminiText } from './geminiClient.js';
+
 export function getOpenEndedQuestions(roleTitle = 'Software Engineer') {
   const cleanRole = String(roleTitle || 'Software Engineer').trim();
   const lower = cleanRole.toLowerCase();
@@ -115,17 +117,11 @@ Return STRICT JSON ONLY (no markdown fences):
   "improvedSample": string (a crisp 2-3 sentence model answer)
 }`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(effectiveKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
-        }
+      const raw = await callGeminiText(
+        { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+        effectiveKey
       );
-      if (res.ok) {
-        const data = await res.json();
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (raw) {
         const cleaned = raw.replace(/```json|```/g, '').trim();
         const parsed = JSON.parse(cleaned);
         if (parsed && typeof parsed.scorePct === 'number') {
@@ -201,17 +197,11 @@ Return STRICT JSON ONLY (no markdown fences) with this exact shape:
     }
   ]
 }`;
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(effectiveKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
-      }
+    const raw = await callGeminiText(
+      { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+      effectiveKey
     );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!raw) return null;
     const cleaned = raw.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(cleaned);
     if (!parsed || !Array.isArray(parsed.modules) || parsed.modules.length < 4) return null;

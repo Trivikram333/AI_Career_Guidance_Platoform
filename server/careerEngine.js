@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getResourcesForModule } from './resourcesCatalog.js';
 import { EXTRA_ROLE_TEMPLATES, STACK_ADVISORY_BY_ROLE } from './extraRoles.js';
 import { generateGeminiCustomRoadmap } from './openInterviewEngine.js';
+import { callGeminiText } from './geminiClient.js';
 
 const SKILL_ALIASES = {
   js: 'javascript',
@@ -1474,17 +1475,8 @@ Current estimate: ${hoursPerWeek} hrs/week`,
         }
       }
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(effectiveKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ role: 'user', parts }] }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const raw = await callGeminiText({ contents: [{ role: 'user', parts }] }, effectiveKey);
+      if (raw) {
         const cleaned = raw.replace(/```json|```/g, '').trim();
         const parsed = JSON.parse(cleaned);
         if (parsed && typeof parsed.estimatedHoursPerWeek === 'number') {
@@ -1724,37 +1716,25 @@ function detectRequestedRole(message, profile) {
 
 async function callOptionalGemini(message, profile, history = [], apiKey = '') {
   if (!apiKey) return null;
-  try {
-    const systemText = `You are an expert AI Career Development Companion.
+  const systemText = `You are an expert AI Career Development Companion.
 User profile: Name=${profile.name || 'Student'}, Status=${profile.currentStatus || 'Not specified'}, TargetRole=${profile.targetRole || 'Exploring'}, ExistingSkills=${(profile.skills || []).join(', ') || 'None specified'}.
 Provide concise, practical, encouraging guidance in 2-4 crisp paragraphs or bullets. Clarify doubts directly and suggest actionable next steps.`;
 
-    const contents = [
-      ...history.slice(-6).map((h) => ({
-        role: h.sender === 'user' ? 'user' : 'model',
-        parts: [{ text: h.content }],
-      })),
-      { role: 'user', parts: [{ text: message }] },
-    ];
+  const contents = [
+    ...history.slice(-6).map((h) => ({
+      role: h.sender === 'user' ? 'user' : 'model',
+      parts: [{ text: h.content }],
+    })),
+    { role: 'user', parts: [{ text: message }] },
+  ];
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemText }] },
-          contents,
-        }),
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    return text || null;
-  } catch {
-    return null;
-  }
+  return callGeminiText(
+    {
+      systemInstruction: { parts: [{ text: systemText }] },
+      contents,
+    },
+    apiKey
+  );
 }
 
 export async function generateChatResponse({ message, profile = {}, history = [], apiKey = '' }) {
