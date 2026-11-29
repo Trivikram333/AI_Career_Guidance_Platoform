@@ -8,10 +8,10 @@ Learners can explore **14+ technology career tracks** (or synthesize custom role
 
 ---
 
-## Working Demonstration Video
+## Working Demonstration & Live Deployment
 
+- **Live Hosted App (Render):** [https://pathforge-ai-career-platform.onrender.com](https://pathforge-ai-career-platform.onrender.com) *(single-server Express + Vite production build configured via [`render.yaml`](./render.yaml))*
 - **Screen-Recording Demo (Google Drive):** [Watch Live Working Project Demo](https://drive.google.com/file/d/1z2tgIpyRyPZu63P2U7L8m610eef42LGF/view?usp=drivesdk)
-- **Cloud Hosting:** Hosted on **Render** (single-server Express + Vite production build configured via [`render.yaml`](./render.yaml)). _([Add your exact `.onrender.com` deployment URL here](https://render.com))_
 
 ---
 
